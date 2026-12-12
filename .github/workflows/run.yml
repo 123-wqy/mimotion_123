@@ -2,11 +2,19 @@ name: 刷步数
 
 on:
   schedule:
-    # UTC 04:17 / 10:17 = Asia/Shanghai 12:17 / 18:17
-    - cron: '17 4,10 * * *'
-    # UTC 05:43 / 11:43 = Asia/Shanghai 13:43 / 19:43
-    - cron: '43 5,11 * * *'
+    # UTC，对应北京时间 12:17、13:43、18:17、19:43，分开记录便于排查延迟
+    - cron: '17 4 * * *'
+    - cron: '43 5 * * *'
+    - cron: '17 10 * * *'
+    - cron: '43 11 * * *'
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mimotion-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -16,19 +24,21 @@ jobs:
       - name: Random delay for scheduled runs
         if: github.event_name == 'schedule'
         shell: bash
+        env:
+          CRON: ${{ github.event.schedule }}
         run: |
+          echo "Scheduled by $CRON (UTC), started at $(TZ=Asia/Shanghai date '+%F %T') Beijing time"
+          if (( 10#$(TZ=Asia/Shanghai date +%H) < 12 )); then
+            exit 0
+          fi
           delay=$((RANDOM % 901))
           echo "Waiting ${delay} seconds before the scheduled run"
           sleep "$delay"
       - name: Checkout codes
         uses: actions/checkout@v5
         with:
-          token: ${{ secrets.PAT }} #此处PAT需要申请，教程详见：README
-      - name: Update system and install zsh
-        run: |
-          sudo -E apt-get -qq update
-          sudo -E apt-get install zsh -y
-          
+          persist-credentials: false
+
       - name: 初始化Python
         uses: actions/setup-python@v6
         with:

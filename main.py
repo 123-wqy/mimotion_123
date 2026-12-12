@@ -186,7 +186,7 @@ class MiMotionRunner:
 
         step = str(random.randint(min_step, max_step))
         self.log_str += f"已设置为随机步数范围({min_step}~{max_step}) 随机值:{step}\n"
-        ok, msg = zeppHelper.post_fake_brand_data(step, app_token, self.user_id)
+        ok, msg = zeppHelper.post_fake_brand_data(step, app_token, self.user_id, time_bj.date())
         return f"修改步数（{step}）[" + msg + "]", ok
 
 
@@ -202,13 +202,22 @@ def run_single_account(total, idx, user_mi, passwd_mi):
         log_str += f'{exec_msg}\n'
         exec_result = {"user": user_mi, "success": success,
                        "msg": exec_msg}
-    except:
-        log_str += f"执行异常:{traceback.format_exc()}\n"
-        log_str += traceback.format_exc()
-        exec_result = {"user": user_mi, "success": False,
-                       "msg": f"执行异常:{traceback.format_exc()}"}
+    except Exception as exc:
+        # 请求错误可能带有含令牌的 URL，只记录异常类型和出错位置。
+        frame = traceback.extract_tb(exc.__traceback__)[-1]
+        error = f"执行异常：{type(exc).__name__} ({frame.name}:{frame.lineno})"
+        log_str += error + "\n"
+        exec_result = {"user": user_mi, "success": False, "msg": error}
     print(log_str)
     return exec_result
+
+
+def report(message):
+    print(message)
+    summary_path = os.getenv("GITHUB_STEP_SUMMARY")
+    if summary_path:
+        with open(summary_path, "a", encoding="utf-8") as summary_file:
+            print(message, file=summary_file)
 
 
 def execute():
@@ -238,8 +247,10 @@ def execute():
             if result['success'] is True:
                 success_count += 1
         summary = f"\n执行账号总数{total}，成功：{success_count}，失败：{total - success_count}"
-        print(summary)
+        report(summary)
         push_util.push_results(push_results, summary, push_config)
+        if success_count != total:
+            raise SystemExit(1)
     else:
         print(f"账号数长度[{len(user_list)}]和密码数长度[{len(passwd_list)}]不匹配，跳过执行")
         exit(1)
@@ -274,6 +285,11 @@ def persist_user_tokens():
 if __name__ == "__main__":
     # 北京时间
     time_bj = get_beijing_time()
+    report(f"北京时间 {time_bj:%Y-%m-%d %H:%M:%S}")
+    if os.getenv("GITHUB_EVENT_NAME") == "schedule" and time_bj.hour < 12:
+        report("跳过定时任务：北京时间未到中午，未提交步数。")
+        raise SystemExit(0)
+
     encrypt_support = False
     user_tokens = dict()
     if os.environ.__contains__("AES_KEY") is True:
