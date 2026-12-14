@@ -8,6 +8,15 @@ on:
     - cron: '17 10 * * *'
     - cron: '43 11 * * *'
   workflow_dispatch:
+    inputs:
+      mode:
+        description: 'manual 手动补跑 / scheduled 外部定时 / verify 仅验证连接'
+        type: choice
+        default: manual
+        options:
+          - manual
+          - scheduled
+          - verify
 
 permissions:
   contents: read
@@ -17,17 +26,27 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  verify:
+    if: inputs.mode == 'verify'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: 验证触发请求
+        run: echo "仅验证工作流连接，未登录账号、未提交步数。" | tee -a "$GITHUB_STEP_SUMMARY"
+
   build:
+    if: inputs.mode != 'verify'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - name: Random delay for scheduled runs
-        if: github.event_name == 'schedule'
+        if: github.event_name == 'schedule' || inputs.mode == 'scheduled'
         shell: bash
         env:
-          CRON: ${{ github.event.schedule }}
+          CRON: ${{ github.event.schedule || 'cron-job.org' }}
         run: |
-          echo "Scheduled by $CRON (UTC), started at $(TZ=Asia/Shanghai date '+%F %T') Beijing time"
+          echo "Scheduled by $CRON, started at $(TZ=Asia/Shanghai date '+%F %T') Beijing time"
           if (( 10#$(TZ=Asia/Shanghai date +%H) < 12 )); then
             exit 0
           fi
@@ -46,6 +65,7 @@ jobs:
           
       - name: 开始
         env:
+            MIMOTION_MODE: ${{ inputs.mode }}
             CONFIG: ${{ secrets.CONFIG }}
             AES_KEY: ${{ secrets.AES_KEY }}
         run: |

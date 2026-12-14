@@ -286,7 +286,8 @@ if __name__ == "__main__":
     # 北京时间
     time_bj = get_beijing_time()
     report(f"北京时间 {time_bj:%Y-%m-%d %H:%M:%S}")
-    if os.getenv("GITHUB_EVENT_NAME") == "schedule" and time_bj.hour < 12:
+    scheduled = os.getenv("GITHUB_EVENT_NAME") == "schedule" or os.getenv("MIMOTION_MODE") == "scheduled"
+    if scheduled and time_bj.hour < 12:
         report("跳过定时任务：北京时间未到中午，未提交步数。")
         raise SystemExit(0)
 
