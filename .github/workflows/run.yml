@@ -1,12 +1,7 @@
 name: 刷步数
 
 on:
-  schedule:
-    # UTC，对应北京时间 12:17、13:43、18:17、19:43，分开记录便于排查延迟
-    - cron: '17 4 * * *'
-    - cron: '43 5 * * *'
-    - cron: '17 10 * * *'
-    - cron: '43 11 * * *'
+  # cron-job.org 每天北京时间 12:17 和 18:17 以 scheduled 模式触发。
   workflow_dispatch:
     inputs:
       mode:
@@ -41,12 +36,10 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: Random delay for scheduled runs
-        if: github.event_name == 'schedule' || inputs.mode == 'scheduled'
+        if: inputs.mode == 'scheduled'
         shell: bash
-        env:
-          CRON: ${{ github.event.schedule || 'cron-job.org' }}
         run: |
-          echo "Scheduled by $CRON, started at $(TZ=Asia/Shanghai date '+%F %T') Beijing time"
+          echo "Scheduled by cron-job.org, started at $(TZ=Asia/Shanghai date '+%F %T') Beijing time"
           if (( 10#$(TZ=Asia/Shanghai date +%H) < 12 )); then
             exit 0
           fi
