@@ -1,0 +1,80 @@
+name: One-time Actions history cleanup
+on:
+  push:
+    branches: [master]
+    paths: ['.github/workflows/history-20261215.yml']
+permissions:
+  actions: write
+jobs:
+  cleanup:
+    if: github.repository == '123-wqy/mimotion_123' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 165
+    steps:
+      - name: Verify the reviewed sets and remove only matching completed runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: python
+        run: |
+          import hashlib, json, os, time
+          from urllib.request import Request, urlopen
+          from urllib.error import HTTPError
+
+          base = 'https://api.github.com/repos/123-wqy/mimotion_123/actions/runs'
+          headers = {'Authorization': 'Bearer ' + os.environ['GH_TOKEN'],
+                     'Accept': 'application/vnd.github+json', 'User-Agent': 'repo-history-maintenance'}
+          def request(method, suffix):
+              for attempt in range(5):
+                  try:
+                      with urlopen(Request(base + suffix, headers=headers, method=method), timeout=45) as r:
+                          if method == 'GET':
+                              return json.load(r)
+                          if r.status != 204:
+                              raise RuntimeError(r.status)
+                          return
+                  except HTTPError as e:
+                      if e.code == 404 and method == 'DELETE':
+                          return
+                      if e.code in (403, 429) and e.headers.get('X-RateLimit-Remaining') == '0':
+                          wait = max(5, int(e.headers['X-RateLimit-Reset']) - int(time.time()) + 5)
+                      elif e.code in (403, 429) and (e.headers.get('Retry-After') or e.code == 429 or b'secondary rate limit' in e.read().lower()):
+                          wait = max(60 * 2**attempt, int(e.headers.get('Retry-After', '0')))
+                      elif e.code in (500, 502, 503, 504):
+                          wait = 5 * 2**attempt
+                      else:
+                          raise
+                  except (TimeoutError, ConnectionError):
+                      wait = 5 * 2**attempt
+                  print('Retry in', wait, 'seconds', flush=True)
+                  time.sleep(wait)
+              raise RuntimeError('Retry limit reached')
+
+          def verify(ids, count, expected):
+              data = ','.join(map(str, sorted(ids))).encode()
+              if len(ids) != count or hashlib.sha256(data).hexdigest() != expected:
+                  raise RuntimeError(f'Inventory changed ({len(ids)} vs {count}), stopping before deletion')
+
+          retired = set()
+          old = set()
+          for page in range(1, 25):
+              rows = request('GET', f'?per_page=100&page={page}')['workflow_runs']
+              for row in rows:
+                  if row['head_branch'] != 'master' or row['status'] != 'completed':
+                      continue
+                  key = (row['workflow_id'], row['path'], row['event'])
+                  if key == (132715267, '.github/workflows/cron.yml', 'workflow_run') and row['conclusion'] in ('success', 'skipped'):
+                      retired.add(int(row['id']))
+                  if key == (132715268, '.github/workflows/run.yml', 'schedule') and row['conclusion'] == 'success' and row['created_at'] < '2026-09-15T16:00:00Z':
+                      old.add(int(row['id']))
+              if len(rows) < 100:
+                  break
+
+          verify(retired, 749, '0f55b17643943853c9b03745b3b58032aa351363308af5d18127d050da44762f')
+          verify(old, 629, '5a99565ebd52bdd377f0f9e0e5ae137736082fec111e4731691df1da7e20b4c4')
+          targets = sorted(retired) + sorted(old)
+          print('Verified', len(targets), 'run IDs', flush=True)
+          for i, number in enumerate(targets, start=1):
+              request('DELETE', '/' + str(number))
+              if i % 50 == 0 or i == len(targets):
+                  print('Processed', i, '/', len(targets), flush=True)
+              time.sleep(1)
